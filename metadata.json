@@ -1,0 +1,6 @@
+{
+  "name": "VantageBrief",
+  "description": "Live market and competitor research brief generator powered by Google Search grounding, automated SWOT analysis, comparison matrices, PDF/Markdown/Google Slides exports, and shareable client links.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

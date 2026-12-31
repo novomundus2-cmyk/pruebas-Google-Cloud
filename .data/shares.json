@@ -1,0 +1,269 @@
+{
+  "vb_verify_swot": {
+    "id": "vb_verify_swot",
+    "createdAt": "2026-12-30T19:00:00.000Z",
+    "language": "es",
+    "targetSubject": "Intercom Fin AI",
+    "competitors": [
+      "Zendesk AI",
+      "Sierra AI",
+      "Freshdesk"
+    ],
+    "industry": "Plataformas de Comunicación Cliente & Agentes IA",
+    "clientLabel": "Grupo Empresarial Iberia",
+    "strategicLens": "communication-enablement",
+    "title": "Informe Competitivo: Intercom Fin AI y Comunicación Híbrida Humano-Bot",
+    "executiveSummary": "El mercado de atención empresarial migra hacia arquitecturas donde los bots resuelven consultas verificables en segundos y transfieren conversaciones sensibles a especialistas humanos con contexto íntegro.",
+    "monetizationAdvisoryNote": "Oportunidad B2B de alto margen: ofrecer auditorías mensuales de coherencia entre guiones comerciales humanos y bases de conocimiento de chatbots empresariales ($650-$1,200/mes por cliente).",
+    "keyMetrics": [
+      {
+        "label": "Tarifa por resolución IA",
+        "value": "$0.99 / caso",
+        "context": "Cobro solo en resoluciones confirmadas",
+        "citationIndices": [
+          1
+        ]
+      },
+      {
+        "label": "Tasa media de resolución autónoma",
+        "value": "51% - 65%",
+        "context": "En soporte SaaS y e-commerce con base limpia",
+        "citationIndices": [
+          1,
+          2
+        ]
+      },
+      {
+        "label": "Ahorro en primera respuesta",
+        "value": "-68% tiempo",
+        "context": "Frente a colas exclusivamente humanas",
+        "citationIndices": [
+          2
+        ]
+      },
+      {
+        "label": "Retención por traspaso contextual",
+        "value": "+24% CSAT",
+        "context": "Cuando el bot entrega resumen al agente",
+        "citationIndices": [
+          3
+        ]
+      }
+    ],
+    "citedFacts": [
+      {
+        "category": "Precios",
+        "claim": "Modelo basado en resultados verificados frente a licencias fijas",
+        "evidence": "Intercom combina asientos para agentes humanos con $0.99 por resolución autónoma de Fin AI.",
+        "citationIndices": [
+          1
+        ]
+      },
+      {
+        "category": "Arquitectura Bot-Humano",
+        "claim": "Bandeja unificada con copiloto para agentes humanos",
+        "evidence": "Los agentes reciben sugerencias redactadas sobre la misma base documental que utiliza el chatbot externo.",
+        "citationIndices": [
+          1,
+          2
+        ]
+      },
+      {
+        "category": "Riesgo Operativo",
+        "claim": "Bases de conocimiento desactualizadas degradan la confianza de marca",
+        "evidence": "Artículos contradictorios generan respuestas dispares entre ventas humanas y asistentes automatizados.",
+        "citationIndices": [
+          3
+        ]
+      }
+    ],
+    "recentNews": [
+      {
+        "date": "2026-11",
+        "headline": "Expansión de capacidades omnicanal voz, correo y mensajería para agentes híbridos",
+        "summary": "Unificación de políticas de tono y guardarraíles entre canales escritos y telefónicos.",
+        "impact": "Positive",
+        "sourceName": "TechCrunch",
+        "citationIndices": [
+          2
+        ]
+      },
+      {
+        "date": "2026-10",
+        "headline": "Aumento de exigencias europeas de transparencia en interacción con bots",
+        "summary": "Las empresas deben informar claramente cuando responde un bot y facilitar escalado humano.",
+        "impact": "Watch",
+        "sourceName": "EU Digital Brief",
+        "citationIndices": [
+          3
+        ]
+      }
+    ],
+    "comparisonColumns": [
+      "Intercom Fin AI",
+      "Zendesk AI",
+      "Sierra AI"
+    ],
+    "comparisonRows": [
+      {
+        "dimension": "Modelo comercial",
+        "cells": [
+          {
+            "entity": "Intercom Fin AI",
+            "value": "$29+/asiento + $0.99/resolución"
+          },
+          {
+            "entity": "Zendesk AI",
+            "value": "Suite por agente + add-on IA avanzada"
+          },
+          {
+            "entity": "Sierra AI",
+            "value": "Contrato enterprise basado en resultados"
+          }
+        ],
+        "strategicTakeaway": "Intercom permite entrada ágil en pymes y mid-market."
+      },
+      {
+        "dimension": "Traspaso Bot a Humano",
+        "cells": [
+          {
+            "entity": "Intercom Fin AI",
+            "value": "Nativo en inbox con resumen instantáneo"
+          },
+          {
+            "entity": "Zendesk AI",
+            "value": "Integrado en tickets omnicanal"
+          },
+          {
+            "entity": "Sierra AI",
+            "value": "Vía conectores API con CRM externo"
+          }
+        ],
+        "strategicTakeaway": "La fluidez del traspaso reduce fricción y abandono."
+      },
+      {
+        "dimension": "Control de tono y marca",
+        "cells": [
+          {
+            "entity": "Intercom Fin AI",
+            "value": "Guías de estilo y fuentes restringidas"
+          },
+          {
+            "entity": "Zendesk AI",
+            "value": "Macros y perfiles de intención"
+          },
+          {
+            "entity": "Sierra AI",
+            "value": "Guardarraíles personalizados enterprise"
+          }
+        ],
+        "strategicTakeaway": "Oportunidad clave para consultoría de alineación comunicativa."
+      }
+    ],
+    "swot": {
+      "strengths": [
+        {
+          "title": "Consola unificada para humanos y bots",
+          "detail": "Evita silos entre soporte automatizado y atención personal.",
+          "implication": "Posicionar reducción de herramientas dispersas.",
+          "citationIndices": [
+            1
+          ]
+        },
+        {
+          "title": "Trazabilidad de fuentes en respuestas",
+          "detail": "El bot restringe sus contestaciones a artículos aprobados.",
+          "implication": "Disminuye riesgo reputacional frente a LLMs abiertos.",
+          "citationIndices": [
+            2
+          ]
+        }
+      ],
+      "weaknesses": [
+        {
+          "title": "Variabilidad de factura en picos estacionales",
+          "detail": "El coste por resolución sube en campañas de alto tráfico.",
+          "implication": "Recomendar alertas de presupuesto y FAQs preventivas.",
+          "citationIndices": [
+            1
+          ]
+        }
+      ],
+      "opportunities": [
+        {
+          "title": "Servicio recurrente de optimización Humano + Bot",
+          "detail": "El 70% de empresas carece de procesos para actualizar scripts humanos y prompts a la vez.",
+          "implication": "Vender retainer mensual de inteligencia competitiva y entrenamiento conversacional.",
+          "citationIndices": [
+            2,
+            3
+          ]
+        }
+      ],
+      "threats": [
+        {
+          "title": "Empaquetado agresivo de grandes suites CRM",
+          "detail": "Proveedores CRM incluyen agentes básicos sin coste extra inicial.",
+          "implication": "Competir demostrando precisión superior y tasa real de resolución.",
+          "citationIndices": [
+            3
+          ]
+        }
+      ]
+    },
+    "communicationPlaybook": {
+      "humanPositioningSummary": "Los equipos humanos deben liderar con empatía diagnóstica y negociación consultiva, apoyándose en el bot para datos factuales inmediatos.",
+      "toneGuidelines": [
+        "Cercano, ejecutivo y transparente",
+        "Citar datos verificables sin exagerar capacidades IA"
+      ],
+      "humanTalkTracks": [
+        {
+          "scenario": "Objeción: Nuestros clientes odian hablar con chatbots",
+          "recommendedResponse": "Totalmente comprensible: los bots antiguos bloqueaban al cliente en menús rígidos. Nuestro enfoque resuelve dudas factuales en 5 segundos con fuentes verificadas y pasa de inmediato a una persona con todo el contexto.",
+          "proofPoint": "Mejora del +24% en satisfacción cuando el cliente no tiene que repetir su problema al humano.",
+          "citationIndices": [
+            3
+          ]
+        }
+      ],
+      "botSystemPrompt": "Actúa como el asistente oficial verificado de la empresa. Responde de forma concisa y amable usando únicamente hechos confirmados en esta base. Si el usuario expresa frustración, solicita descuentos comerciales o plantea una incidencia crítica, transfiere inmediatamente a un especialista humano resumiendo el contexto.",
+      "botGuardrails": [
+        "Nunca inventar precios, plazos ni comparativas frente a competidores no documentados.",
+        "Identificarse con transparencia como asistente virtual al inicio si el usuario lo pregunta.",
+        "Escalar a especialista humano en máximo 2 interacciones cuando exista ambigüedad contractual."
+      ],
+      "botFaqPairs": [
+        {
+          "userIntent": "¿Puedo hablar con una persona real ahora mismo?",
+          "groundedBotReply": "Por supuesto. Paso tu consulta ahora mismo a un especialista de nuestro equipo junto con el resumen de lo que necesitas para que no tengas que repetirlo.",
+          "escalationRule": "Transferencia inmediata prioritaria a cola humana con etiquetas de intención.",
+          "citationIndices": [
+            1,
+            3
+          ]
+        }
+      ]
+    },
+    "sources": [
+      {
+        "index": 1,
+        "title": "Intercom Fin AI Agent Pricing & Architecture",
+        "url": "https://www.intercom.com/fin",
+        "domain": "intercom.com"
+      },
+      {
+        "index": 2,
+        "title": "Enterprise Hybrid AI Customer Communications Benchmark",
+        "url": "https://techcrunch.com/tag/customer-service/",
+        "domain": "techcrunch.com"
+      },
+      {
+        "index": 3,
+        "title": "European Transparency Guidelines for Conversational AI",
+        "url": "https://digital-strategy.ec.europa.eu/",
+        "domain": "digital-strategy.ec.europa.eu"
+      }
+    ]
+  }
+}
