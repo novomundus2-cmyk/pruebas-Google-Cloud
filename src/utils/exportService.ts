@@ -1,10 +1,10 @@
-import { jsPDF } from 'jspdf';
 import type { ResearchBrief, SwotItem } from '../types/brief';
 import {
   compileBriefToMarkdown,
   formatCitationsInline,
   slugifyFilename,
 } from './briefUtils';
+import { compileWorkspaceToPostgresAnsiSql, type SqlDialectMode } from './sqlPostgresEngine';
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -15,6 +15,20 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   anchor.click();
   document.body.removeChild(anchor);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadSqlScript(sqlText: string, filename: string): void {
+  const blob = new Blob([sqlText], { type: 'application/sql;charset=utf-8' });
+  triggerBlobDownload(blob, filename);
+}
+
+export function downloadBriefAsPostgresSql(
+  brief: ResearchBrief,
+  dialect: SqlDialectMode = 'postgresql',
+): void {
+  const sql = compileWorkspaceToPostgresAnsiSql([brief], [], dialect);
+  const suffix = dialect === 'postgresql' ? 'postgres' : 'ansi';
+  downloadSqlScript(sql, `${slugifyFilename(brief.title)}-${suffix}.sql`);
 }
 
 export function downloadBriefAsMarkdown(brief: ResearchBrief): void {
@@ -41,7 +55,8 @@ export function downloadBotKnowledgePackJson(brief: ResearchBrief): void {
   triggerBlobDownload(blob, `${slugifyFilename(brief.targetSubject)}-bot-human-playbook.json`);
 }
 
-export function downloadBriefAsPdf(brief: ResearchBrief): void {
+export async function downloadBriefAsPdf(brief: ResearchBrief): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const isEs = brief.language === 'es';
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();

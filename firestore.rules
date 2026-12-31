@@ -1,0 +1,264 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 & Phase 4.1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidBriefPayload(p) {
+      return p is map
+        && p.keys().hasAll([
+          'id',
+          'createdAt',
+          'language',
+          'targetSubject',
+          'competitors',
+          'industry',
+          'clientLabel',
+          'strategicLens',
+          'title',
+          'executiveSummary',
+          'monetizationAdvisoryNote',
+          'keyMetrics',
+          'citedFacts',
+          'recentNews',
+          'comparisonColumns',
+          'comparisonRows',
+          'swot',
+          'communicationPlaybook',
+          'sources'
+        ])
+        && p.keys().hasOnly([
+          'id',
+          'createdAt',
+          'language',
+          'targetSubject',
+          'competitors',
+          'industry',
+          'clientLabel',
+          'strategicLens',
+          'title',
+          'executiveSummary',
+          'monetizationAdvisoryNote',
+          'keyMetrics',
+          'citedFacts',
+          'recentNews',
+          'comparisonColumns',
+          'comparisonRows',
+          'swot',
+          'communicationPlaybook',
+          'sources'
+        ])
+        && p.id is string && p.id.size() >= 1 && p.id.size() <= 128
+        && p.createdAt is string && p.createdAt.size() >= 10 && p.createdAt.size() <= 40
+        && p.language is string && p.language.size() == 2
+        && p.targetSubject is string && p.targetSubject.size() >= 2 && p.targetSubject.size() <= 140
+        && p.industry is string && p.industry.size() >= 1 && p.industry.size() <= 140
+        && p.clientLabel is string && p.clientLabel.size() <= 140
+        && p.strategicLens is string && p.strategicLens.size() >= 4 && p.strategicLens.size() <= 40
+        && p.title is string && p.title.size() >= 1 && p.title.size() <= 240
+        && p.executiveSummary is string && p.executiveSummary.size() >= 1 && p.executiveSummary.size() <= 4000
+        && p.monetizationAdvisoryNote is string && p.monetizationAdvisoryNote.size() <= 2000
+        && p.competitors is list && p.competitors.size() <= 10
+        && (p.competitors.size() == 0 || (p.competitors[0] is string && p.competitors[0].size() <= 140))
+        && p.keyMetrics is list && p.keyMetrics.size() <= 12
+        && (p.keyMetrics.size() == 0 || p.keyMetrics[0] is map)
+        && p.citedFacts is list && p.citedFacts.size() <= 20
+        && (p.citedFacts.size() == 0 || p.citedFacts[0] is map)
+        && p.recentNews is list && p.recentNews.size() <= 15
+        && (p.recentNews.size() == 0 || p.recentNews[0] is map)
+        && p.comparisonColumns is list && p.comparisonColumns.size() <= 8
+        && (p.comparisonColumns.size() == 0 || (p.comparisonColumns[0] is string && p.comparisonColumns[0].size() <= 140))
+        && p.comparisonRows is list && p.comparisonRows.size() <= 15
+        && (p.comparisonRows.size() == 0 || p.comparisonRows[0] is map)
+        && p.swot is map && p.swot.keys().hasOnly(['strengths', 'weaknesses', 'opportunities', 'threats'])
+        && p.communicationPlaybook is map && p.communicationPlaybook.keys().size() <= 10
+        && p.sources is list && p.sources.size() <= 40
+        && (p.sources.size() == 0 || p.sources[0] is map);
+    }
+
+    // Pillar 2: Validation Blueprint for ResearchBriefRecord (Synced with firebase-blueprint.json)
+    function isValidBrief(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'targetSubject',
+          'industry',
+          'language',
+          'executiveSummary',
+          'payload',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'targetSubject',
+          'industry',
+          'language',
+          'executiveSummary',
+          'payload',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 240
+        && data.targetSubject is string
+        && data.targetSubject.size() >= 2
+        && data.targetSubject.size() <= 140
+        && data.industry is string
+        && data.industry.size() >= 1
+        && data.industry.size() <= 140
+        && data.language is string
+        && data.language.size() == 2
+        && (data.language == 'es' || data.language == 'en')
+        && data.executiveSummary is string
+        && data.executiveSummary.size() >= 1
+        && data.executiveSummary.size() <= 4000
+        && isValidBriefPayload(data.payload)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Pillar 2: Validation Blueprint for StrategicNote (Synced with firebase-blueprint.json)
+    function isValidNote(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'content',
+          'tag',
+          'pinned',
+          'briefTitle',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'content',
+          'tag',
+          'pinned',
+          'briefTitle',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 3000
+        && data.tag is string
+        && data.tag.size() >= 4
+        && data.tag.size() <= 20
+        && (
+          data.tag == 'swot'
+          || data.tag == 'human-comms'
+          || data.tag == 'bot-prompt'
+          || data.tag == 'competitor'
+          || data.tag == 'monetization'
+        )
+        && data.pinned is bool
+        && data.briefTitle is string
+        && data.briefTitle.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /briefs/{briefId} {
+      allow get: if isSignedIn() && isValidId(briefId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(briefId)
+        && isValidBrief(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(briefId)
+        && isValidBrief(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'industry',
+            'executiveSummary',
+            'payload',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(briefId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    match /notes/{noteId} {
+      allow get: if isSignedIn() && isValidId(noteId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(noteId)
+        && isValidNote(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(noteId)
+        && isValidNote(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Toggle pin state
+          incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+          ||
+          // Action 2: Edit note content
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'tag', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(noteId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

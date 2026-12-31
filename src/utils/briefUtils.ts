@@ -1,6 +1,8 @@
 import type {
   BriefGenerationInput,
+  BriefLanguage,
   GroundedSource,
+  NoteCategoryTag,
   ResearchBrief,
   SwotItem,
 } from '../types/brief';
@@ -364,4 +366,228 @@ export function buildGoogleSlidesRequests(brief: ResearchBrief): SlidesDeckReque
     title: brief.clientLabel ? `${brief.title} — ${brief.clientLabel}` : brief.title,
     batchRequests,
   };
+}
+
+// Blueprint-synced constants (verbatim from firebase-blueprint.json & firestore.rules)
+export const DOC_ID_MAX_LEN = 128;
+export const DOC_ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
+export const BRIEF_TITLE_MAX_LEN = 240;
+export const TARGET_SUBJECT_MAX_LEN = 140;
+export const INDUSTRY_MAX_LEN = 140;
+export const EXEC_SUMMARY_MAX_LEN = 4000;
+export const MONETIZATION_NOTE_MAX_LEN = 2000;
+export const NOTE_TITLE_MAX_LEN = 160;
+export const NOTE_CONTENT_MAX_LEN = 3000;
+export const ALLOWED_NOTE_TAGS: readonly NoteCategoryTag[] = [
+  'swot',
+  'human-comms',
+  'bot-prompt',
+  'competitor',
+  'monetization',
+];
+
+export function sanitizeDocId(rawId: string, prefix = 'doc'): string {
+  const cleaned = (rawId ?? '').trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
+  const candidate = cleaned.length > 0 ? cleaned : `${prefix}_${Date.now().toString(36)}`;
+  return candidate.slice(0, DOC_ID_MAX_LEN);
+}
+
+export interface NoteDraftValidationResult {
+  valid: boolean;
+  error?: string;
+  sanitized?: {
+    title: string;
+    content: string;
+    tag: NoteCategoryTag;
+    pinned: boolean;
+    briefTitle: string;
+  };
+}
+
+export function validateAndSanitizeNoteDraft(
+  draft: {
+    title: string;
+    content: string;
+    tag: string;
+    pinned?: boolean;
+    briefTitle?: string;
+  },
+  language: BriefLanguage = 'es',
+): NoteDraftValidationResult {
+  const title = (draft.title ?? '').trim().slice(0, NOTE_TITLE_MAX_LEN);
+  const content = (draft.content ?? '').trim().slice(0, NOTE_CONTENT_MAX_LEN);
+  const briefTitle = (draft.briefTitle ?? '').trim().slice(0, BRIEF_TITLE_MAX_LEN);
+  const tag: NoteCategoryTag = ALLOWED_NOTE_TAGS.includes(draft.tag as NoteCategoryTag)
+    ? (draft.tag as NoteCategoryTag)
+    : 'swot';
+
+  if (title.length < 1) {
+    return {
+      valid: false,
+      error:
+        language === 'es'
+          ? 'Escribe un título breve para la nota estratégica.'
+          : 'Enter a short title for the strategic note.',
+    };
+  }
+
+  if (content.length < 1) {
+    return {
+      valid: false,
+      error:
+        language === 'es'
+          ? 'Añade el contenido o puntos de acción de la nota.'
+          : 'Enter the note body or action items.',
+    };
+  }
+
+  return {
+    valid: true,
+    sanitized: {
+      title,
+      content,
+      tag,
+      pinned: Boolean(draft.pinned),
+      briefTitle,
+    },
+  };
+}
+
+export function sanitizeBriefPayloadForFirestore(
+  brief: ResearchBrief,
+): ResearchBrief & { clientLabel: string } {
+  const cleanId = sanitizeDocId(brief.id, 'vb');
+  const createdAt =
+    typeof brief.createdAt === 'string' && brief.createdAt.length >= 10
+      ? brief.createdAt.slice(0, 40)
+      : new Date().toISOString();
+  const language: BriefLanguage = brief.language === 'en' ? 'en' : 'es';
+  const targetSubject = ((brief.targetSubject ?? '').trim() || 'Market Topic').slice(
+    0,
+    TARGET_SUBJECT_MAX_LEN,
+  );
+  const normalizedSubject = targetSubject.length >= 2 ? targetSubject : `${targetSubject}_`;
+  const industry = ((brief.industry ?? '').trim() || 'B2B Market').slice(0, INDUSTRY_MAX_LEN);
+  const clientLabel = (brief.clientLabel ?? '').trim().slice(0, TARGET_SUBJECT_MAX_LEN);
+  const strategicLens = brief.strategicLens || 'balanced';
+  const title = ((brief.title ?? '').trim() || normalizedSubject).slice(0, BRIEF_TITLE_MAX_LEN);
+  const executiveSummary = ((brief.executiveSummary ?? '').trim() || title).slice(
+    0,
+    EXEC_SUMMARY_MAX_LEN,
+  );
+  const monetizationAdvisoryNote = (brief.monetizationAdvisoryNote ?? '')
+    .trim()
+    .slice(0, MONETIZATION_NOTE_MAX_LEN);
+
+  const competitors = (Array.isArray(brief.competitors) ? brief.competitors : [])
+    .map((c) => String(c).trim().slice(0, TARGET_SUBJECT_MAX_LEN))
+    .filter(Boolean)
+    .slice(0, 10);
+
+  const comparisonColumns = (
+    Array.isArray(brief.comparisonColumns) ? brief.comparisonColumns : []
+  )
+    .map((c) => String(c).trim().slice(0, TARGET_SUBJECT_MAX_LEN))
+    .filter(Boolean)
+    .slice(0, 8);
+
+  return {
+    id: cleanId,
+    createdAt,
+    language,
+    targetSubject: normalizedSubject,
+    competitors,
+    industry,
+    clientLabel,
+    strategicLens,
+    title,
+    executiveSummary,
+    monetizationAdvisoryNote,
+    keyMetrics: (Array.isArray(brief.keyMetrics) ? brief.keyMetrics : []).slice(0, 12),
+    citedFacts: (Array.isArray(brief.citedFacts) ? brief.citedFacts : []).slice(0, 20),
+    recentNews: (Array.isArray(brief.recentNews) ? brief.recentNews : []).slice(0, 15),
+    comparisonColumns,
+    comparisonRows: (Array.isArray(brief.comparisonRows) ? brief.comparisonRows : []).slice(0, 15),
+    swot: {
+      strengths: (brief.swot?.strengths ?? []).slice(0, 8),
+      weaknesses: (brief.swot?.weaknesses ?? []).slice(0, 8),
+      opportunities: (brief.swot?.opportunities ?? []).slice(0, 8),
+      threats: (brief.swot?.threats ?? []).slice(0, 8),
+    },
+    communicationPlaybook: {
+      humanPositioningSummary: (
+        brief.communicationPlaybook?.humanPositioningSummary ?? ''
+      ).slice(0, 1500),
+      toneGuidelines: (brief.communicationPlaybook?.toneGuidelines ?? []).slice(0, 8),
+      humanTalkTracks: (brief.communicationPlaybook?.humanTalkTracks ?? []).slice(0, 10),
+      botSystemPrompt: (brief.communicationPlaybook?.botSystemPrompt ?? '').slice(0, 2500),
+      botGuardrails: (brief.communicationPlaybook?.botGuardrails ?? []).slice(0, 10),
+      botFaqPairs: (brief.communicationPlaybook?.botFaqPairs ?? []).slice(0, 10),
+    },
+    sources: (Array.isArray(brief.sources) ? brief.sources : []).slice(0, 40),
+  };
+}
+
+export function buildQuickNoteFromBrief(brief: ResearchBrief): {
+  title: string;
+  content: string;
+  tag: NoteCategoryTag;
+  briefTitle: string;
+} {
+  const isEs = brief.language === 'es';
+  const topStrength = brief.swot.strengths[0]?.title;
+  const topOpportunity = brief.swot.opportunities[0]?.title;
+  const topTrack = brief.communicationPlaybook?.humanTalkTracks[0];
+
+  const lines: string[] = [brief.executiveSummary];
+  if (topStrength || topOpportunity) {
+    lines.push(
+      `${isEs ? 'Claves SWOT' : 'SWOT Highlights'}: ${[topStrength, topOpportunity]
+        .filter(Boolean)
+        .join(' · ')}`,
+    );
+  }
+  if (topTrack) {
+    lines.push(
+      `${isEs ? 'Guion recomendado' : 'Talk track'} (${topTrack.scenario}): "${topTrack.recommendedResponse}"`,
+    );
+  }
+
+  return {
+    title: `${isEs ? 'Síntesis' : 'Takeaways'}: ${brief.targetSubject}`.slice(
+      0,
+      NOTE_TITLE_MAX_LEN,
+    ),
+    content: lines.join('\n\n').slice(0, NOTE_CONTENT_MAX_LEN),
+    tag: 'swot',
+    briefTitle: brief.title.slice(0, BRIEF_TITLE_MAX_LEN),
+  };
+}
+
+export type ClassifiedAuthFailure =
+  | { status: 'cancelled'; code: string }
+  | { status: 'blocked'; code: string }
+  | { status: 'error'; code: string; message: string };
+
+export function classifyAuthPopupError(error: unknown): ClassifiedAuthFailure {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const message =
+    error instanceof Error ? error.message : 'Authentication could not be completed.';
+
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    code === 'auth/user-cancelled'
+  ) {
+    return { status: 'cancelled', code };
+  }
+
+  if (code === 'auth/popup-blocked') {
+    return { status: 'blocked', code };
+  }
+
+  return { status: 'error', code: code || 'auth/unknown', message };
 }

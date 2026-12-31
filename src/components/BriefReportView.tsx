@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
+  Database,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -9,12 +10,14 @@ import {
   Presentation,
   Search,
   Share2,
+  StickyNote,
 } from 'lucide-react';
 import type { GroundedSource, ResearchBrief, SwotItem } from '../types/brief';
 import {
   downloadBotKnowledgePackJson,
   downloadBriefAsMarkdown,
   downloadBriefAsPdf,
+  downloadBriefAsPostgresSql,
 } from '../utils/exportService';
 
 interface BriefReportViewProps {
@@ -22,6 +25,7 @@ interface BriefReportViewProps {
   canExportWorkspace: boolean;
   onExportSlides?: () => Promise<void>;
   onExportSheets?: () => Promise<void>;
+  onSaveToNotes?: (brief: ResearchBrief) => Promise<void>;
   isExportingSlides?: boolean;
   isExportingSheets?: boolean;
   lastSlidesUrl?: string | null;
@@ -31,12 +35,11 @@ interface BriefReportViewProps {
 type SectionFilter = 'all' | 'facts' | 'comparison' | 'swot' | 'comms' | 'news';
 type CommsChannelFilter = 'both' | 'human' | 'bot';
 
-const CitationLinks: React.FC<{ indices: number[]; sources: GroundedSource[] }> = ({
-  indices,
-  sources,
-}) => {
-  if (!indices || indices.length === 0) return null;
-  const sourceMap = new Map(sources.map((s) => [s.index, s]));
+const CitationLinks = React.memo<{
+  indices: number[];
+  sourceMap: ReadonlyMap<number, GroundedSource>;
+}>(({ indices, sourceMap }) => {
+  if (!indices || indices.length === 0 || sourceMap.size === 0) return null;
   return (
     <span className="ml-1.5 inline-flex flex-wrap items-center gap-1 font-mono text-[11px] tabular-nums">
       {indices.map((idx) => {
@@ -57,13 +60,14 @@ const CitationLinks: React.FC<{ indices: number[]; sources: GroundedSource[] }> 
       })}
     </span>
   );
-};
+});
 
-export const BriefReportView: React.FC<BriefReportViewProps> = ({
+export const BriefReportView: React.FC<BriefReportViewProps> = React.memo(({
   brief,
   canExportWorkspace,
   onExportSlides,
   onExportSheets,
+  onSaveToNotes,
   isExportingSlides = false,
   isExportingSheets = false,
   lastSlidesUrl,
@@ -79,6 +83,12 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
   const [shareCopied, setShareCopied] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [savedNoteDone, setSavedNoteDone] = useState(false);
+
+  const sourceMap = useMemo(
+    () => new Map(brief.sources.map((s) => [s.index, s])),
+    [brief.sources],
+  );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -113,15 +123,18 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
     );
   }, [brief.recentNews, normalizedQuery]);
 
-  const filterSwotItems = (items: SwotItem[]) => {
-    if (!normalizedQuery) return items;
-    return items.filter(
-      (i) =>
-        i.title.toLowerCase().includes(normalizedQuery) ||
-        i.detail.toLowerCase().includes(normalizedQuery) ||
-        i.implication.toLowerCase().includes(normalizedQuery),
-    );
-  };
+  const filterSwotItems = useCallback(
+    (items: SwotItem[]) => {
+      if (!normalizedQuery) return items;
+      return items.filter(
+        (i) =>
+          i.title.toLowerCase().includes(normalizedQuery) ||
+          i.detail.toLowerCase().includes(normalizedQuery) ||
+          i.implication.toLowerCase().includes(normalizedQuery),
+      );
+    },
+    [normalizedQuery],
+  );
 
   const handleCopyText = async (key: string, value: string) => {
     try {
@@ -230,6 +243,42 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{isEs ? 'Pack JSON Bot/Humano' : 'Bot & Human JSON'}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => downloadBriefAsPostgresSql(brief, 'postgresql')}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px]"
+          >
+            <Database className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{isEs ? 'SQL Postgres / ANSI' : 'Postgres / ANSI .sql'}</span>
+          </button>
+
+          {onSaveToNotes && (
+            <button
+              type="button"
+              onClick={async () => {
+                await onSaveToNotes(brief);
+                setSavedNoteDone(true);
+                setTimeout(() => setSavedNoteDone(false), 2500);
+              }}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px]"
+            >
+              {savedNoteDone ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+              ) : (
+                <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {savedNoteDone
+                  ? isEs
+                    ? 'Guardado en Notas'
+                    : 'Saved to Notes'
+                  : isEs
+                    ? 'Guardar en Notas / Keep'
+                    : 'Save to Notes / Keep'}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -394,7 +443,7 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
                   </p>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
                     {m.context}
-                    <CitationLinks indices={m.citationIndices} sources={brief.sources} />
+                    <CitationLinks indices={m.citationIndices} sourceMap={sourceMap} />
                   </p>
                 </div>
               ))}
@@ -503,7 +552,7 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
                   <p className="text-xs text-slate-500 dark:text-slate-400">{fact.category}</p>
                   <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {fact.claim}
-                    <CitationLinks indices={fact.citationIndices} sources={brief.sources} />
+                    <CitationLinks indices={fact.citationIndices} sourceMap={sourceMap} />
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                     {fact.evidence}
@@ -655,7 +704,7 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
                       <li key={idx} className="space-y-1">
                         <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                           {item.title}
-                          <CitationLinks indices={item.citationIndices} sources={brief.sources} />
+                          <CitationLinks indices={item.citationIndices} sourceMap={sourceMap} />
                         </p>
                         <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                           {item.detail}
@@ -747,7 +796,7 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
                       <div className="flex items-start justify-between gap-3">
                         <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                           {track.scenario}
-                          <CitationLinks indices={track.citationIndices} sources={brief.sources} />
+                          <CitationLinks indices={track.citationIndices} sourceMap={sourceMap} />
                         </p>
                         <button
                           type="button"
@@ -842,7 +891,7 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
                     <div key={idx} className="py-3 first:pt-1 last:pb-0 space-y-1">
                       <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                         {isEs ? 'Pregunta / Intención' : 'User Intent'}: {faq.userIntent}
-                        <CitationLinks indices={faq.citationIndices} sources={brief.sources} />
+                        <CitationLinks indices={faq.citationIndices} sourceMap={sourceMap} />
                       </p>
                       <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
                         {isEs ? 'Respuesta del Bot' : 'Grounded Bot Reply'}: {faq.groundedBotReply}
@@ -902,7 +951,7 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
                     </div>
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                       {news.headline}
-                      <CitationLinks indices={news.citationIndices} sources={brief.sources} />
+                      <CitationLinks indices={news.citationIndices} sourceMap={sourceMap} />
                     </h3>
                     <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                       {news.summary}
@@ -964,4 +1013,4 @@ export const BriefReportView: React.FC<BriefReportViewProps> = ({
       )}
     </article>
   );
-};
+});

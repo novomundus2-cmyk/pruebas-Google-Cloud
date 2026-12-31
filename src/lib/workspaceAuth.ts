@@ -7,6 +7,7 @@ import {
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { classifyAuthPopupError } from '../utils/briefUtils';
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/drive',
@@ -18,25 +19,42 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets.readonly',
 ];
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 
-const provider = new GoogleAuthProvider();
+const workspaceProvider = new GoogleAuthProvider();
 for (const scope of WORKSPACE_SCOPES) {
-  provider.addScope(scope);
+  workspaceProvider.addScope(scope);
+}
+workspaceProvider.setCustomParameters({ prompt: 'select_account' });
+
+const basicProvider = new GoogleAuthProvider();
+basicProvider.setCustomParameters({ prompt: 'select_account' });
+
+export type GoogleSignInResult =
+  | { status: 'success'; user: User; accessToken: string | null }
+  | { status: 'cancelled'; code: string }
+  | { status: 'blocked'; code: string }
+  | { status: 'error'; code: string; message: string };
+
+export function classifyFirebaseAuthError(
+  error: unknown,
+): Exclude<GoogleSignInResult, { status: 'success' }> {
+  return classifyAuthPopupError(error);
 }
 
 let isSigningIn = false;
+let allowBasicSession = false;
 // Cache OAuth access token strictly in memory (never localStorage or sessionStorage)
 let cachedAccessToken: string | null = null;
 
 export const initAuth = (
-  onAuthSuccess?: (user: User, token: string) => void,
+  onAuthSuccess?: (user: User, token: string | null) => void,
   onAuthFailure?: () => void,
 ) => {
   return onAuthStateChanged(auth, async (user: User | null) => {
     if (user) {
-      if (cachedAccessToken) {
+      if (cachedAccessToken || allowBasicSession) {
         if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
       } else if (!isSigningIn) {
         cachedAccessToken = null;
@@ -44,24 +62,48 @@ export const initAuth = (
       }
     } else {
       cachedAccessToken = null;
+      allowBasicSession = false;
       if (onAuthFailure) onAuthFailure();
     }
   });
 };
 
-export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
+export const googleSignIn = async (): Promise<GoogleSignInResult> => {
+  if (isSigningIn) {
+    return { status: 'cancelled', code: 'auth/cancelled-popup-request' };
+  }
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, workspaceProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Failed to obtain Google Workspace access token.');
+      return {
+        status: 'error',
+        code: 'auth/missing-access-token',
+        message: 'Google sign-in succeeded, but no Workspace access token was returned.',
+      };
     }
     cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
+    allowBasicSession = true;
+    return { status: 'success', user: result.user, accessToken: cachedAccessToken };
   } catch (error) {
-    console.error('Google Workspace sign-in error:', error);
-    throw error;
+    return classifyFirebaseAuthError(error);
+  } finally {
+    isSigningIn = false;
+  }
+};
+
+export const googleBasicSignIn = async (): Promise<GoogleSignInResult> => {
+  if (isSigningIn) {
+    return { status: 'cancelled', code: 'auth/cancelled-popup-request' };
+  }
+  try {
+    isSigningIn = true;
+    const result = await signInWithPopup(auth, basicProvider);
+    allowBasicSession = true;
+    return { status: 'success', user: result.user, accessToken: cachedAccessToken };
+  } catch (error) {
+    return classifyFirebaseAuthError(error);
   } finally {
     isSigningIn = false;
   }
@@ -74,6 +116,7 @@ export const clearAccessToken = (): void => {
 };
 
 export const logout = async (): Promise<void> => {
-  await auth.signOut();
+  allowBasicSession = false;
   cachedAccessToken = null;
+  await auth.signOut();
 };

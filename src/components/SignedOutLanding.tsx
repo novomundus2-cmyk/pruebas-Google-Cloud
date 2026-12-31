@@ -6,6 +6,8 @@ import { MonetizationPanel } from './MonetizationPanel';
 
 interface SignedOutLandingProps {
   onSignIn: () => void;
+  onBasicSignIn?: () => void;
+  onEnterPrivateLocalMode?: () => void;
   isSigningIn: boolean;
   notice: string | null;
   language: BriefLanguage;
@@ -16,6 +18,8 @@ interface SignedOutLandingProps {
 
 export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
   onSignIn,
+  onBasicSignIn,
+  onEnterPrivateLocalMode,
   isSigningIn,
   notice,
   language,
@@ -174,10 +178,38 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
 
               {notice && (
                 <div
-                  role="alert"
-                  className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                  role="status"
+                  className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200 space-y-3"
                 >
-                  {notice}
+                  <p className="leading-relaxed">{notice}</p>
+                  {(onBasicSignIn || onEnterPrivateLocalMode) && (
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      {onBasicSignIn && (
+                        <button
+                          type="button"
+                          onClick={onBasicSignIn}
+                          disabled={isSigningIn}
+                          className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[36px] disabled:opacity-60"
+                        >
+                          {isEs
+                            ? 'Iniciar sesión básica con Google (sin Drive/Slides)'
+                            : 'Basic Google Sign-In (without Drive/Slides)'}
+                        </button>
+                      )}
+                      {onEnterPrivateLocalMode && (
+                        <button
+                          type="button"
+                          onClick={onEnterPrivateLocalMode}
+                          disabled={isSigningIn}
+                          className="rounded-lg border border-amber-400 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-amber-100/50 dark:border-amber-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[36px]"
+                        >
+                          {isEs
+                            ? 'Entrar en modo privado local'
+                            : 'Continue in private local mode'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

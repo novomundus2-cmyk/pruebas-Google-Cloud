@@ -267,3 +267,54 @@ export async function exportBriefToGoogleSheets(
     url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
   };
 }
+
+export interface ImportedKeepNote {
+  name: string;
+  title: string;
+  textContent: string;
+}
+
+export type EnterpriseKeepResult =
+  | { status: 'ok'; notes: ImportedKeepNote[] }
+  | { status: 'enterprise_restricted'; detail: string }
+  | { status: 'unauthorized' };
+
+export async function fetchEnterpriseKeepNotes(
+  accessToken: string,
+): Promise<EnterpriseKeepResult> {
+  const res = await fetch('https://keep.googleapis.com/v1/notes?pageSize=10', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  if (res.status === 401) {
+    return { status: 'unauthorized' };
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      status: 'enterprise_restricted',
+      detail:
+        data?.error?.message ||
+        'Google Keep REST API requires a Google Workspace Enterprise domain with Domain-Wide Delegation enabled.',
+    };
+  }
+
+  const rawNotes = Array.isArray(data?.notes) ? data.notes : [];
+  const notes: ImportedKeepNote[] = rawNotes.map((n: any, idx: number) => {
+    const bodyText =
+      n?.body?.text?.text ||
+      (Array.isArray(n?.body?.list?.listItems)
+        ? n.body.list.listItems
+            .map((li: any) => `${li?.checked ? '[x]' : '[ ]'} ${li?.text?.text ?? ''}`)
+            .join('\n')
+        : '');
+    return {
+      name: String(n?.name || `keep_${idx}`),
+      title: String(n?.title || 'Google Keep Note').slice(0, 160),
+      textContent: String(bodyText || '—').slice(0, 3000),
+    };
+  });
+
+  return { status: 'ok', notes };
+}

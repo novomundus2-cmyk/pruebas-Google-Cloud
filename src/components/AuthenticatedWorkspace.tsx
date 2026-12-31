@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  BookOpen,
   Briefcase,
+  Database,
   DollarSign,
   ExternalLink,
   FilePlus2,
@@ -12,32 +14,64 @@ import {
   PlusCircle,
   Presentation,
   RefreshCw,
+  StickyNote,
   Sun,
   Trash2,
   X,
 } from 'lucide-react';
 import type {
   BriefLanguage,
+  NoteCategoryTag,
   ResearchBrief,
   StrategicLens,
+  StrategicNoteItem,
 } from '../types/brief';
-import { validateBriefInput } from '../utils/briefUtils';
+import {
+  buildQuickNoteFromBrief,
+  validateAndSanitizeNoteDraft,
+  validateBriefInput,
+} from '../utils/briefUtils';
 import {
   appendBriefSlidesToExistingDeck,
   exportBriefToGoogleSheets,
   exportBriefToGoogleSlides,
+  fetchEnterpriseKeepNotes,
   listUserPresentations,
   trashWorkspaceFile,
   WorkspaceUnauthorizedError,
   type WorkspaceDeckItem,
 } from '../services/googleWorkspaceService';
+import {
+  createCloudNote,
+  deleteCloudBrief,
+  deleteCloudNote,
+  loadCloudBriefs,
+  loadCloudNotes,
+  saveCloudBrief,
+  toggleCloudNotePin,
+} from '../lib/firebaseDb';
 import { BriefReportView } from './BriefReportView';
 import { ConfirmationDialog } from './ConfirmationDialog';
-import { MonetizationPanel } from './MonetizationPanel';
+
+// Lazy-loaded workspace panels for maximum initial bundle performance
+const MonetizationPanel = lazy(() =>
+  import('./MonetizationPanel').then((m) => ({ default: m.MonetizationPanel })),
+);
+const StrategicNotesPanel = lazy(() =>
+  import('./StrategicNotesPanel').then((m) => ({ default: m.StrategicNotesPanel })),
+);
+const SqlPostgresPanel = lazy(() =>
+  import('./SqlPostgresPanel').then((m) => ({ default: m.SqlPostgresPanel })),
+);
+const LearnFirebasePanel = lazy(() =>
+  import('./LearnFirebasePanel').then((m) => ({ default: m.LearnFirebasePanel })),
+);
 
 interface AuthenticatedWorkspaceProps {
   user: User | null;
   token: string | null;
+  onConnectWorkspace?: () => void;
+  isConnectingWorkspace?: boolean;
   onRequireReauth: (reason: string) => void;
   onSignOut: () => void;
   language: BriefLanguage;
@@ -46,9 +80,17 @@ interface AuthenticatedWorkspaceProps {
   onToggleDarkMode: () => void;
 }
 
-type WorkspaceTab = 'generator' | 'library' | 'slides' | 'monetization';
+type WorkspaceTab =
+  | 'generator'
+  | 'library'
+  | 'notes'
+  | 'sql'
+  | 'slides'
+  | 'monetization'
+  | 'learn-firebase';
 
 const STORAGE_KEY_PREFIX = 'vantagebrief_library_v1_';
+const NOTES_STORAGE_KEY_PREFIX = 'vantagebrief_notes_v1_';
 
 const TOPIC_SUGGESTIONS: Array<{
   subject: string;
@@ -80,6 +122,8 @@ const TOPIC_SUGGESTIONS: Array<{
 export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   user,
   token,
+  onConnectWorkspace,
+  isConnectingWorkspace = false,
   onRequireReauth,
   onSignOut,
   language,
@@ -88,7 +132,10 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   onToggleDarkMode,
 }) => {
   const isEs = language === 'es';
+  const isCloudSynced = Boolean(user?.uid && user?.emailVerified);
   const userStorageKey = `${STORAGE_KEY_PREFIX}${user?.uid || 'default'}`;
+  const notesStorageKey = `${NOTES_STORAGE_KEY_PREFIX}${user?.uid || 'default'}`;
+  const syncedCloudUidRef = useRef<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('generator');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -105,6 +152,12 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [activeBrief, setActiveBrief] = useState<ResearchBrief | null>(null);
   const [savedBriefs, setSavedBriefs] = useState<ResearchBrief[]>([]);
+
+  // Strategic Notes (Keep-style) State
+  const [notes, setNotes] = useState<StrategicNoteItem[]>([]);
+  const [isLoadingNotes, setIsLoadingNotes] = useState(false);
+  const [isImportingKeep, setIsImportingKeep] = useState(false);
+  const [keepImportNotice, setKeepImportNotice] = useState<string | null>(null);
 
   // Workspace Export State
   const [isExportingSlides, setIsExportingSlides] = useState(false);
@@ -130,29 +183,85 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setBriefLanguage(language);
   }, [language]);
 
-  // Load saved briefs from localStorage for this user
+  // Load local cache first for zero-latency paint
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(userStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          setSavedBriefs(parsed);
-        }
+      const rawBriefs = localStorage.getItem(userStorageKey);
+      if (rawBriefs) {
+        const parsed = JSON.parse(rawBriefs);
+        if (Array.isArray(parsed)) setSavedBriefs(parsed);
+      }
+      const rawNotes = localStorage.getItem(notesStorageKey);
+      if (rawNotes) {
+        const parsedNotes = JSON.parse(rawNotes);
+        if (Array.isArray(parsedNotes)) setNotes(parsedNotes);
       }
     } catch {
       // Ignore corrupt cache
     }
-  }, [userStorageKey]);
+  }, [userStorageKey, notesStorageKey]);
 
-  const persistBriefs = (next: ResearchBrief[]) => {
-    setSavedBriefs(next);
-    try {
-      localStorage.setItem(userStorageKey, JSON.stringify(next.slice(0, 30)));
-    } catch {
-      // Ignore storage quota issues
+  const persistBriefsLocal = useCallback(
+    (next: ResearchBrief[]) => {
+      setSavedBriefs(next);
+      try {
+        localStorage.setItem(userStorageKey, JSON.stringify(next.slice(0, 30)));
+      } catch {
+        // Ignore storage quota issues
+      }
+    },
+    [userStorageKey],
+  );
+
+  const persistNotesLocal = useCallback(
+    (next: StrategicNoteItem[]) => {
+      const sorted = [...next].sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      });
+      setNotes(sorted);
+      try {
+        localStorage.setItem(notesStorageKey, JSON.stringify(sorted.slice(0, 40)));
+      } catch {
+        // Ignore storage quota issues
+      }
+    },
+    [notesStorageKey],
+  );
+
+  // Deduplicated one-time Cloud Firestore hydration per authenticated Google UID
+  useEffect(() => {
+    const uid = user?.uid;
+    const verified = user?.emailVerified;
+    if (!uid || !verified) {
+      syncedCloudUidRef.current = null;
+      return;
     }
-  };
+    if (syncedCloudUidRef.current === uid) {
+      return;
+    }
+    syncedCloudUidRef.current = uid;
+    let cancelled = false;
+    setIsLoadingNotes(true);
+
+    Promise.all([loadCloudBriefs(), loadCloudNotes()])
+      .then(([cloudBriefs, cloudNotes]) => {
+        if (cancelled) return;
+        if (cloudBriefs.length > 0) {
+          persistBriefsLocal(cloudBriefs);
+        }
+        if (cloudNotes.length > 0) {
+          persistNotesLocal(cloudNotes);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingNotes(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, user?.emailVerified, persistBriefsLocal, persistNotesLocal]);
 
   const fetchUserPresentations = useCallback(async () => {
     if (!token) return;
@@ -224,7 +333,10 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
       const generated: ResearchBrief = data.brief;
       setActiveBrief(generated);
-      persistBriefs([generated, ...savedBriefs.filter((b) => b.id !== generated.id)]);
+      persistBriefsLocal([generated, ...savedBriefs.filter((b) => b.id !== generated.id)]);
+      if (isCloudSynced) {
+        await saveCloudBrief(generated);
+      }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unexpected generation error.');
     } finally {
@@ -309,13 +421,131 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     }
   };
 
-  const handleDeleteLocalBrief = (id: string) => {
+  const handleDeleteLocalBrief = async (id: string) => {
     const next = savedBriefs.filter((b) => b.id !== id);
-    persistBriefs(next);
+    persistBriefsLocal(next);
     if (activeBrief?.id === id) {
       setActiveBrief(next[0] || null);
     }
+    if (isCloudSynced) {
+      await deleteCloudBrief(id);
+    }
   };
+
+  const handleCreateNote = useCallback(
+    async (draft: {
+      title: string;
+      content: string;
+      tag: NoteCategoryTag;
+      pinned: boolean;
+      briefTitle?: string;
+    }) => {
+      if (isCloudSynced) {
+        const created = await createCloudNote(draft, language);
+        if (created) {
+          persistNotesLocal([created, ...notes]);
+          return;
+        }
+      }
+      const checked = validateAndSanitizeNoteDraft(draft, language);
+      if (!checked.valid || !checked.sanitized) {
+        throw new Error(checked.error || 'Invalid note.');
+      }
+      const nowIso = new Date().toISOString();
+      const localNote: StrategicNoteItem = {
+        id: `note_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        ownerId: user?.uid || 'local_private_user',
+        ...checked.sanitized,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      persistNotesLocal([localNote, ...notes]);
+    },
+    [isCloudSynced, language, notes, persistNotesLocal, user?.uid],
+  );
+
+  const handleQuickSaveBriefToNotes = useCallback(
+    async (brief: ResearchBrief) => {
+      const quick = buildQuickNoteFromBrief(brief);
+      await handleCreateNote({
+        ...quick,
+        pinned: true,
+      });
+      setWorkspaceFeedback(
+        isEs
+          ? `Síntesis de "${brief.targetSubject}" guardada en Notas / Keep.`
+          : `Saved "${brief.targetSubject}" executive takeaways to Notes / Keep.`,
+      );
+    },
+    [handleCreateNote, isEs],
+  );
+
+  const handleToggleNotePin = useCallback(
+    async (note: StrategicNoteItem) => {
+      const nextPinned = !note.pinned;
+      const nowIso = new Date().toISOString();
+      persistNotesLocal(
+        notes.map((n) =>
+          n.id === note.id ? { ...n, pinned: nextPinned, updatedAt: nowIso } : n,
+        ),
+      );
+      if (isCloudSynced) {
+        await toggleCloudNotePin(note.id, nextPinned);
+      }
+    },
+    [isCloudSynced, notes, persistNotesLocal],
+  );
+
+  const handleDeleteNote = useCallback(
+    async (noteId: string) => {
+      persistNotesLocal(notes.filter((n) => n.id !== noteId));
+      if (isCloudSynced) {
+        await deleteCloudNote(noteId);
+      }
+    },
+    [isCloudSynced, notes, persistNotesLocal],
+  );
+
+  const handleTryImportEnterpriseKeep = useCallback(async () => {
+    if (!token) return;
+    setIsImportingKeep(true);
+    setKeepImportNotice(null);
+    try {
+      const outcome = await fetchEnterpriseKeepNotes(token);
+      if (outcome.status === 'unauthorized') {
+        onRequireReauth(
+          isEs
+            ? 'Tu sesión de Google Workspace caducó. Vuelve a conectar Google.'
+            : 'Your Google Workspace session expired. Please reconnect Google.',
+        );
+        return;
+      }
+      if (outcome.status === 'enterprise_restricted') {
+        setKeepImportNotice(
+          isEs
+            ? 'Aviso verificado: Google restringe keep.googleapis.com a cuentas corporativas Workspace Enterprise con Domain-Wide Delegation. Tus notas estratégicas siguen sincronizadas de forma privada en Cloud Firestore (/notes).'
+            : 'Verified notice: Google restricts keep.googleapis.com to Workspace Enterprise domains with Domain-Wide Delegation. Your notes remain privately synced in Cloud Firestore (/notes).',
+        );
+        return;
+      }
+      for (const item of outcome.notes.slice(0, 5)) {
+        await handleCreateNote({
+          title: item.title,
+          content: item.textContent,
+          tag: 'swot',
+          pinned: false,
+          briefTitle: 'Google Keep Import',
+        });
+      }
+      setKeepImportNotice(
+        isEs
+          ? `Se importaron ${outcome.notes.length} notas desde Google Keep Enterprise.`
+          : `Imported ${outcome.notes.length} notes from Google Keep Enterprise.`,
+      );
+    } finally {
+      setIsImportingKeep(false);
+    }
+  }, [token, onRequireReauth, isEs, handleCreateNote]);
 
   const startFreshBrief = () => {
     setActiveTab('generator');
@@ -340,6 +570,16 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       icon: <FolderOpen className="h-4 w-4" aria-hidden="true" />,
     },
     {
+      id: 'notes',
+      label: isEs ? `Notas / Keep (${notes.length})` : `Notes / Keep (${notes.length})`,
+      icon: <StickyNote className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: 'sql',
+      label: 'SQL Postgres & ANSI',
+      icon: <Database className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
       id: 'slides',
       label: 'Google Slides',
       icon: <Presentation className="h-4 w-4" aria-hidden="true" />,
@@ -348,6 +588,11 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       id: 'monetization',
       label: isEs ? 'Monetización B2B' : 'B2B Monetization',
       icon: <DollarSign className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: 'learn-firebase',
+      label: isEs ? 'Aprende Firebase' : 'Learn Firebase',
+      icon: <BookOpen className="h-4 w-4" aria-hidden="true" />,
     },
   ];
 
@@ -360,11 +605,21 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         ? isEs
           ? 'Biblioteca Guardada'
           : 'Saved Brief Library'
-        : activeTab === 'slides'
-          ? 'Google Slides Workspace'
-          : isEs
-            ? 'Modelo Comercial B2B'
-            : 'B2B Commercial Model';
+        : activeTab === 'notes'
+          ? isEs
+            ? 'Notas Estratégicas Keep'
+            : 'Strategic Notes / Keep'
+          : activeTab === 'sql'
+            ? 'PostgreSQL 16 & ANSI SQL'
+            : activeTab === 'slides'
+              ? 'Google Slides Workspace'
+              : activeTab === 'learn-firebase'
+                ? isEs
+                  ? 'Guía Interactiva Firebase'
+                  : 'Interactive Firebase Guide'
+                : isEs
+                  ? 'Modelo Comercial B2B'
+                  : 'B2B Commercial Model';
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -437,9 +692,13 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               />
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {isEs
-                ? 'Plan Communication Pro · Google Slides activo'
-                : 'Communication Pro Tier · Google Slides active'}
+              {token
+                ? isEs
+                  ? 'Plan Communication Pro · Google Slides activo'
+                  : 'Communication Pro Tier · Google Slides active'
+                : isEs
+                  ? 'Modo Privado · PDF, Markdown y Enlaces activos'
+                  : 'Private Mode · PDF, Markdown & Share Links active'}
             </p>
           </div>
         </div>
@@ -781,6 +1040,7 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                   canExportWorkspace={Boolean(token)}
                   onExportSlides={handleExportToSlides}
                   onExportSheets={handleExportToSheets}
+                  onSaveToNotes={handleQuickSaveBriefToNotes}
                   isExportingSlides={isExportingSlides}
                   isExportingSheets={isExportingSheets}
                   lastSlidesUrl={lastSlidesUrl}
@@ -909,7 +1169,39 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                 </div>
               )}
 
-              {isLoadingDecks ? (
+              {!token ? (
+                <div className="py-12 text-center space-y-4">
+                  <Presentation className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
+                  <div className="max-w-md mx-auto space-y-1.5">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {isEs
+                        ? 'Permisos de Google Slides y Drive no conectados todavía'
+                        : 'Google Slides & Drive permissions not connected yet'}
+                    </p>
+                    <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                      {isEs
+                        ? 'Conecta tu cuenta de Google con permisos de Google Slides y Drive para listar tus presentaciones reales y exportar informes en 1 clic.'
+                        : 'Connect your Google account with Google Slides and Drive permissions to browse live presentations and export 6-slide executive decks.'}
+                    </p>
+                  </div>
+                  {onConnectWorkspace && (
+                    <button
+                      type="button"
+                      onClick={onConnectWorkspace}
+                      disabled={isConnectingWorkspace}
+                      className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap min-h-[40px] disabled:opacity-60"
+                    >
+                      {isConnectingWorkspace
+                        ? isEs
+                          ? 'Conectando Google Slides...'
+                          : 'Connecting Google Slides...'
+                        : isEs
+                          ? 'Conectar Google Slides con permiso'
+                          : 'Authorize Google Slides & Drive'}
+                    </button>
+                  )}
+                </div>
+              ) : isLoadingDecks ? (
                 <div className="space-y-3">
                   {[1, 2, 3, 4].map((n) => (
                     <div
@@ -995,9 +1287,71 @@ export const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             </section>
           )}
 
-          {/* TAB 4: B2B MONETIZATION & AGENCY CALCULATOR */}
+          {/* TAB 4: KEEP-STYLE STRATEGIC NOTES (CLOUD FIRESTORE) */}
+          {activeTab === 'notes' && (
+            <Suspense
+              fallback={
+                <div className="h-48 animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+              }
+            >
+              <StrategicNotesPanel
+                language={language}
+                notes={notes}
+                isCloudSynced={isCloudSynced}
+                isLoadingNotes={isLoadingNotes}
+                hasWorkspaceToken={Boolean(token)}
+                onCreateNote={handleCreateNote}
+                onTogglePin={handleToggleNotePin}
+                onDeleteNote={handleDeleteNote}
+                onTryImportEnterpriseKeep={handleTryImportEnterpriseKeep}
+                isImportingKeep={isImportingKeep}
+                keepImportNotice={keepImportNotice}
+              />
+            </Suspense>
+          )}
+
+          {/* TAB 5: POSTGRESQL 16 & ANSI SQL RELATIONAL STUDIO */}
+          {activeTab === 'sql' && (
+            <Suspense
+              fallback={
+                <div className="h-48 animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+              }
+            >
+              <SqlPostgresPanel
+                language={language}
+                briefs={savedBriefs}
+                notes={notes}
+              />
+            </Suspense>
+          )}
+
+          {/* TAB 6: B2B MONETIZATION & AGENCY CALCULATOR */}
           {activeTab === 'monetization' && (
-            <MonetizationPanel language={language} />
+            <Suspense
+              fallback={
+                <div className="h-48 animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+              }
+            >
+              <MonetizationPanel language={language} />
+            </Suspense>
+          )}
+
+          {/* TAB 7: INTERACTIVE LEARN FIREBASE GUIDE & SANDBOX */}
+          {activeTab === 'learn-firebase' && (
+            <Suspense
+              fallback={
+                <div className="h-48 animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+              }
+            >
+              <LearnFirebasePanel
+                language={language}
+                user={user}
+                isCloudSynced={isCloudSynced}
+                savedBriefsCount={savedBriefs.length}
+                savedNotesCount={notes.length}
+                onCreateSampleNote={handleCreateNote}
+              />
+            </Suspense>
           )}
         </main>
       </div>

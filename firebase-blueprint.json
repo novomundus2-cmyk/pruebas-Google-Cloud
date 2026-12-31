@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "ResearchBriefRecord": {
+      "title": "ResearchBriefRecord",
+      "description": "Private market and competitor research brief owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the brief owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the research brief.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "targetSubject": {
+          "type": "string",
+          "description": "Company, product, or topic researched.",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "industry": {
+          "type": "string",
+          "description": "Industry classification of the target subject.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "language": {
+          "type": "string",
+          "description": "ISO language code of the generated brief.",
+          "enum": ["es", "en"],
+          "minLength": 2,
+          "maxLength": 2
+        },
+        "executiveSummary": {
+          "type": "string",
+          "description": "Executive summary of the brief.",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured brief data map (metrics, citedFacts, recentNews, comparison, swot, communicationPlaybook, sources)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the brief was stored."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the brief was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "targetSubject",
+        "industry",
+        "language",
+        "executiveSummary",
+        "payload",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StrategicNote": {
+      "title": "StrategicNote",
+      "description": "Private Keep-style strategic note or action checklist item owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the note owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short headline of the strategic note.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "content": {
+          "type": "string",
+          "description": "Body text or action items of the note.",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "tag": {
+          "type": "string",
+          "description": "Category tag of the note.",
+          "enum": ["swot", "human-comms", "bot-prompt", "competitor", "monetization"],
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the note is pinned at the top of the board."
+        },
+        "briefTitle": {
+          "type": "string",
+          "description": "Optional title of the source research brief.",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was last modified."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "content",
+        "tag",
+        "pinned",
+        "briefTitle",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/briefs/{briefId}": {
+      "schema": { "$ref": "#/entities/ResearchBriefRecord" },
+      "description": "Private user-owned market research briefs."
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/StrategicNote" },
+      "description": "Private user-owned Keep-style strategic notes and checklists."
+    }
+  }
+}

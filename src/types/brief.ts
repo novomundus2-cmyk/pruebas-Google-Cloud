@@ -113,3 +113,22 @@ export interface BriefGenerationInput {
   language: BriefLanguage;
   clientLabel?: string;
 }
+
+export type NoteCategoryTag =
+  | 'swot'
+  | 'human-comms'
+  | 'bot-prompt'
+  | 'competitor'
+  | 'monetization';
+
+export interface StrategicNoteItem {
+  id: string;
+  ownerId: string;
+  title: string;
+  content: string;
+  tag: NoteCategoryTag;
+  pinned: boolean;
+  briefTitle: string;
+  createdAt: string;
+  updatedAt: string;
+}

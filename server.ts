@@ -11,41 +11,65 @@ dotenv.config();
 const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const SHARES_FILE = path.join(DATA_DIR, 'shares.json');
+const MAX_SHARES = 200;
+const BRIEF_CACHE_MAX = 40;
+const BRIEF_CACHE_TTL_MS = 15 * 60 * 1000;
 
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
+// O(1) In-Memory LRU Store for Shared Briefs (eliminates synchronous fs.readFileSync on requests)
+const sharedBriefsMemory = new Map<string, unknown>();
+let persistQueue: Promise<void> = Promise.resolve();
 
-function readSharedBriefs(): Record<string, unknown> {
+function hydrateSharesFromDiskOnce(): void {
   try {
-    ensureDataDir();
-    if (!fs.existsSync(SHARES_FILE)) {
-      return {};
-    }
+    if (!fs.existsSync(SHARES_FILE)) return;
     const raw = fs.readFileSync(SHARES_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        sharedBriefsMemory.set(k, v);
+      }
+    }
   } catch (err) {
-    console.error('Error reading shared briefs store:', err);
-    return {};
+    console.error('Error hydrating shared briefs store:', err);
   }
+}
+hydrateSharesFromDiskOnce();
+
+function getSharedBriefFast(id: string): unknown | undefined {
+  const hit = sharedBriefsMemory.get(id);
+  if (hit !== undefined) {
+    // Refresh LRU order in O(1)
+    sharedBriefsMemory.delete(id);
+    sharedBriefsMemory.set(id, hit);
+  }
+  return hit;
 }
 
 function saveSharedBrief(id: string, brief: unknown): void {
-  const store = readSharedBriefs();
-  store[id] = brief;
-  // Keep latest 200 shared briefs bounded
-  const keys = Object.keys(store);
-  if (keys.length > 200) {
-    for (const oldKey of keys.slice(0, keys.length - 200)) {
-      delete store[oldKey];
-    }
+  if (sharedBriefsMemory.has(id)) {
+    sharedBriefsMemory.delete(id);
   }
-  ensureDataDir();
-  fs.writeFileSync(SHARES_FILE, JSON.stringify(store, null, 2), 'utf-8');
+  sharedBriefsMemory.set(id, brief);
+  while (sharedBriefsMemory.size > MAX_SHARES) {
+    const oldestKey = sharedBriefsMemory.keys().next().value;
+    if (!oldestKey) break;
+    sharedBriefsMemory.delete(oldestKey);
+  }
+
+  const snapshotObj = Object.fromEntries(sharedBriefsMemory.entries());
+  persistQueue = persistQueue
+    .then(async () => {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      await fs.promises.writeFile(SHARES_FILE, JSON.stringify(snapshotObj), 'utf-8');
+    })
+    .catch((err) => {
+      console.error('Async share persistence error:', err);
+    });
 }
+
+// Bounded TTL + LRU Cache and In-Flight Coalescing for Brief Generation
+const generationCache = new Map<string, { expiresAt: number; brief: Record<string, unknown> }>();
+const inflightGenerations = new Map<string, Promise<Record<string, unknown>>>();
 
 function extractDomain(rawUrl: string): string {
   try {
@@ -55,15 +79,22 @@ function extractDomain(rawUrl: string): string {
   }
 }
 
+let cachedGeminiKey = '';
+let cachedGeminiInstance: GoogleGenAI | null = null;
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is missing. Please configure your Gemini API key in Settings > Secrets.');
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  if (!cachedGeminiInstance || cachedGeminiKey !== apiKey) {
+    cachedGeminiKey = apiKey;
+    cachedGeminiInstance = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedGeminiInstance;
 }
 
 const BRIEF_RESPONSE_SCHEMA = {
@@ -276,7 +307,13 @@ function clampIndices(raw: unknown, max: number): number[] {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+  app.use(express.json({ limit: '512kb' }));
 
   app.post('/api/briefs/generate', async (req, res) => {
     try {
@@ -284,7 +321,7 @@ async function startServer() {
       const competitorsInput = String(req.body?.competitorsInput ?? '').trim();
       const strategicLens = String(req.body?.strategicLens ?? 'communication-enablement').trim();
       const language = req.body?.language === 'en' ? 'en' : 'es';
-      const clientLabel = String(req.body?.clientLabel ?? '').trim();
+      const clientLabel = String(req.body?.clientLabel ?? '').trim().slice(0, 140);
 
       if (!targetSubject || targetSubject.length < 2 || targetSubject.length > 140) {
         res.status(400).json({
@@ -302,7 +339,34 @@ async function startServer() {
         .filter((s) => s.length > 0 && s.toLowerCase() !== targetSubject.toLowerCase())
         .slice(0, 4);
 
-      const ai = getGeminiClient();
+      const cacheKey = [
+        targetSubject.toLowerCase(),
+        namedCompetitors.map((c) => c.toLowerCase()).sort().join(','),
+        strategicLens,
+        language,
+        clientLabel.toLowerCase(),
+      ].join('|');
+
+      const now = Date.now();
+      const cachedHit = generationCache.get(cacheKey);
+      if (cachedHit && cachedHit.expiresAt > now) {
+        generationCache.delete(cacheKey);
+        generationCache.set(cacheKey, cachedHit);
+        const clonedId = `vb_${crypto.randomBytes(6).toString('hex')}`;
+        const clonedBrief = {
+          ...cachedHit.brief,
+          id: clonedId,
+          createdAt: new Date().toISOString(),
+        };
+        saveSharedBrief(clonedId, clonedBrief);
+        res.json({ brief: clonedBrief, cached: true });
+        return;
+      }
+
+      let pendingPromise = inflightGenerations.get(cacheKey);
+      if (!pendingPromise) {
+        pendingPromise = (async () => {
+          const ai = getGeminiClient();
 
       // Pass 1: Live Google Search Grounding to gather verifiable facts, recent news, competitor comparison data, and communication signals
       const searchPrompt = [
@@ -527,8 +591,31 @@ async function startServer() {
         sources,
       };
 
+          return brief;
+        })();
+
+        inflightGenerations.set(cacheKey, pendingPromise);
+      }
+
+      let brief: Record<string, unknown>;
+      try {
+        brief = await pendingPromise;
+      } finally {
+        inflightGenerations.delete(cacheKey);
+      }
+
+      generationCache.set(cacheKey, {
+        expiresAt: Date.now() + BRIEF_CACHE_TTL_MS,
+        brief,
+      });
+      while (generationCache.size > BRIEF_CACHE_MAX) {
+        const oldest = generationCache.keys().next().value;
+        if (!oldest) break;
+        generationCache.delete(oldest);
+      }
+
       // Also pre-register in shared store so instant share links resolve immediately
-      saveSharedBrief(briefId, brief);
+      saveSharedBrief(String(brief.id), brief);
 
       res.json({ brief });
     } catch (error: unknown) {
@@ -578,12 +665,12 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid share link identifier.' });
       return;
     }
-    const store = readSharedBriefs();
-    const brief = store[shareId];
+    const brief = getSharedBriefFast(shareId);
     if (!brief) {
       res.status(404).json({ error: 'Shared research brief not found or expired.' });
       return;
     }
+    res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({ brief });
   });
 

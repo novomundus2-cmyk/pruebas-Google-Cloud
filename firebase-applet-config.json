@@ -3,6 +3,7 @@
   "appId": "1:1002732991964:web:b8c8e0c04777fea2048b19",
   "apiKey": "AIzaSyBiSXeZO9G_d8f4vpimBhOgiEXLJruldpg",
   "authDomain": "gen-lang-client-0286238529.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-vantagebrief-a724eca6-7551-4e9a-b540-8793fc800daf",
   "storageBucket": "gen-lang-client-0286238529.firebasestorage.app",
   "messagingSenderId": "1002732991964",
   "measurementId": "",

@@ -2,12 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildGoogleSlidesRequests,
+  buildQuickNoteFromBrief,
   clampCitationIndices,
+  classifyAuthPopupError,
   compileBriefToMarkdown,
   deduplicateGroundedSources,
+  sanitizeBriefPayloadForFirestore,
   slugifyFilename,
+  validateAndSanitizeNoteDraft,
   validateBriefInput,
 } from './briefUtils';
+import {
+  compileWorkspaceToPostgresAnsiSql,
+  escapeAnsiSqlLiteral,
+  executeRelationalPresetQuery,
+} from './sqlPostgresEngine';
 import type { ResearchBrief } from '../types/brief';
 
 const SAMPLE_BRIEF: ResearchBrief = {
@@ -184,4 +193,77 @@ test('buildGoogleSlidesRequests generates 6 structured slides with title and bod
   // 6 slides * 3 requests per slide (createSlide, insertText title, insertText body) = 18 requests
   assert.equal(deck.batchRequests.length, 18);
   assert.equal(slugifyFilename('Informe Estratégico: Intercom & IA!'), 'informe-estrategico-intercom-ia');
+});
+
+test('classifyAuthPopupError maps popup-closed-by-user and popup-blocked without throwing', () => {
+  assert.deepEqual(classifyAuthPopupError({ code: 'auth/popup-closed-by-user' }), {
+    status: 'cancelled',
+    code: 'auth/popup-closed-by-user',
+  });
+  assert.deepEqual(classifyAuthPopupError({ code: 'auth/popup-blocked' }), {
+    status: 'blocked',
+    code: 'auth/popup-blocked',
+  });
+  const unknownErr = classifyAuthPopupError(new Error('Network offline'));
+  assert.equal(unknownErr.status, 'error');
+});
+
+test('sanitizeBriefPayloadForFirestore and validateAndSanitizeNoteDraft enforce exact blueprint constraints', () => {
+  const sanitizedBrief = sanitizeBriefPayloadForFirestore({
+    ...SAMPLE_BRIEF,
+    clientLabel: undefined,
+  });
+  assert.equal(sanitizedBrief.clientLabel, '');
+  assert.equal(Object.keys(sanitizedBrief).length, 19);
+
+  const quick = buildQuickNoteFromBrief(SAMPLE_BRIEF);
+  const noteCheck = validateAndSanitizeNoteDraft({
+    title: quick.title,
+    content: quick.content,
+    tag: 'invalid-tag-fallback',
+    pinned: true,
+    briefTitle: quick.briefTitle,
+  });
+  assert.equal(noteCheck.valid, true);
+  assert.equal(noteCheck.sanitized?.tag, 'swot');
+  assert.equal(noteCheck.sanitized?.pinned, true);
+
+  const emptyNote = validateAndSanitizeNoteDraft({ title: '  ', content: 'Body', tag: 'swot' });
+  assert.equal(emptyNote.valid, false);
+});
+
+test('sqlPostgresEngine escapes ANSI SQL literals safely and generates valid PostgreSQL & ANSI SQL scripts', () => {
+  assert.equal(escapeAnsiSqlLiteral("O'Reilly's 'AI'"), "'O''Reilly''s ''AI'''");
+  assert.equal(escapeAnsiSqlLiteral(null), 'NULL');
+
+  const pgSql = compileWorkspaceToPostgresAnsiSql([SAMPLE_BRIEF], [], 'postgresql');
+  assert.ok(pgSql.startsWith('BEGIN;'));
+  assert.ok(pgSql.includes('CREATE TABLE IF NOT EXISTS research_briefs'));
+  assert.ok(pgSql.includes('ON CONFLICT (id) DO UPDATE'));
+  assert.ok(pgSql.trim().endsWith('COMMIT;'));
+
+  const ansiSql = compileWorkspaceToPostgresAnsiSql([SAMPLE_BRIEF], [], 'ansi');
+  assert.ok(ansiSql.startsWith('START TRANSACTION;'));
+  assert.ok(ansiSql.includes('CREATE TABLE research_briefs'));
+  assert.ok(!ansiSql.includes('ON CONFLICT'));
+
+  const swotJoin = executeRelationalPresetQuery(
+    'swot_matrix_join',
+    [SAMPLE_BRIEF],
+    [],
+    'postgresql',
+    'OPPORTUNITY',
+  );
+  assert.equal(swotJoin.rowCount, 1);
+  assert.equal(swotJoin.rows[0][1], 'OPPORTUNITY');
+
+  const factsGroup = executeRelationalPresetQuery(
+    'facts_by_category',
+    [SAMPLE_BRIEF],
+    [],
+    'ansi',
+  );
+  assert.equal(factsGroup.rowCount, 1);
+  assert.equal(factsGroup.rows[0][0], 'Producto');
+  assert.equal(factsGroup.rows[0][1], 1);
 });

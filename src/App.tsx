@@ -9,18 +9,28 @@ import { Moon, Sun } from 'lucide-react';
 import type { BriefLanguage, ResearchBrief } from './types/brief';
 import {
   clearAccessToken,
+  googleBasicSignIn,
   googleSignIn,
   initAuth,
   logout,
+  type GoogleSignInResult,
 } from './lib/workspaceAuth';
 import { SignedOutLanding } from './components/SignedOutLanding';
 import { AuthenticatedWorkspace } from './components/AuthenticatedWorkspace';
 import { BriefReportView } from './components/BriefReportView';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { FirestoreErrorBoundary } from './components/FirestoreErrorBoundary';
 
 export default function App() {
+  const isAutostartRequested = () => {
+    try {
+      return new URLSearchParams(window.location.search).get('autostart') === '1';
+    } catch {
+      return false;
+    }
+  };
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-  const [needsAuth, setNeedsAuth] = useState(true);
+  const [needsAuth, setNeedsAuth] = useState(() => !isAutostartRequested());
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -70,7 +80,7 @@ export default function App() {
       () => {
         setUser(null);
         setToken(null);
-        setNeedsAuth(true);
+        setNeedsAuth(!isAutostartRequested());
         setIsCheckingAuth(false);
       },
     );
@@ -112,30 +122,71 @@ export default function App() {
     };
   }, [shareIdParam]);
 
+  const formatAuthOutcomeNotice = (outcome: Exclude<GoogleSignInResult, { status: 'success' }>): string => {
+    if (outcome.status === 'cancelled') {
+      return language === 'es'
+        ? 'Se cerró la ventana de Google antes de completar la autorización. Si Google mostró un aviso de aplicación en pruebas ("Acceso bloqueado" o "App no verificada") por los permisos de Drive/Slides, añade tu correo en Usuarios de prueba (Google Cloud Console > Google Auth Platform > Audience) o entra ahora mismo con inicio básico de Google o en modo privado local.'
+        : 'The Google sign-in window was closed before completing authorization. If Google displayed an unverified app / test user screen for Drive & Slides scopes, add your email under Test Users in Google Cloud Console or continue right now with Basic Google Sign-In or Private Local Mode.';
+    }
+    if (outcome.status === 'blocked') {
+      return language === 'es'
+        ? 'Tu navegador bloqueó la ventana emergente de Google. Permite pop-ups para este sitio o continúa directamente en modo privado local.'
+        : 'Your browser blocked the Google sign-in popup. Allow pop-ups for this site or continue directly in Private Local Mode.';
+    }
+    return language === 'es'
+      ? `No se pudo completar la conexión con Google (${outcome.code}). Puedes iniciar sesión básica o continuar en modo privado local.`
+      : `Could not complete Google connection (${outcome.code}). You can use Basic Google Sign-In or continue in Private Local Mode.`;
+  };
+
   const handleLogin = async () => {
     setIsLoggingIn(true);
     setAuthNotice(null);
     try {
-      const result = await googleSignIn();
-      if (result) {
-        setToken(result.accessToken);
-        setUser(result.user);
+      const outcome = await googleSignIn();
+      if (outcome.status === 'success') {
+        setToken(outcome.accessToken);
+        setUser(outcome.user);
         setNeedsAuth(false);
         if (shareIdParam) {
-          // Exit read-only share view into full authenticated workspace
           window.history.replaceState({}, '', window.location.pathname);
           setShareIdParam(null);
         }
+      } else {
+        setAuthNotice(formatAuthOutcomeNotice(outcome));
       }
-    } catch (err) {
-      console.error('Login failed:', err);
-      setAuthNotice(
-        language === 'es'
-          ? 'El inicio de sesión fue cancelado o bloqueado. Permite ventanas emergentes e inténtalo de nuevo.'
-          : 'Sign-in was cancelled or blocked. Please allow pop-ups and try again.',
-      );
     } finally {
       setIsLoggingIn(false);
+    }
+  };
+
+  const handleBasicLogin = async () => {
+    setIsLoggingIn(true);
+    setAuthNotice(null);
+    try {
+      const outcome = await googleBasicSignIn();
+      if (outcome.status === 'success') {
+        setToken(outcome.accessToken);
+        setUser(outcome.user);
+        setNeedsAuth(false);
+        if (shareIdParam) {
+          window.history.replaceState({}, '', window.location.pathname);
+          setShareIdParam(null);
+        }
+      } else {
+        setAuthNotice(formatAuthOutcomeNotice(outcome));
+      }
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleEnterPrivateLocalMode = () => {
+    setAuthNotice(null);
+    setToken(null);
+    setNeedsAuth(false);
+    if (shareIdParam) {
+      window.history.replaceState({}, '', window.location.pathname);
+      setShareIdParam(null);
     }
   };
 
@@ -264,6 +315,8 @@ export default function App() {
     return (
       <SignedOutLanding
         onSignIn={handleLogin}
+        onBasicSignIn={handleBasicLogin}
+        onEnterPrivateLocalMode={handleEnterPrivateLocalMode}
         isSigningIn={isLoggingIn}
         notice={authNotice}
         language={language}
@@ -275,15 +328,19 @@ export default function App() {
   }
 
   return (
-    <AuthenticatedWorkspace
-      user={user}
-      token={token}
-      onRequireReauth={handleRequireReauth}
-      onSignOut={handleSignOut}
-      language={language}
-      onLanguageChange={setLanguage}
-      darkMode={darkMode}
-      onToggleDarkMode={() => setDarkMode((d) => !d)}
-    />
+    <FirestoreErrorBoundary>
+      <AuthenticatedWorkspace
+        user={user}
+        token={token}
+        onConnectWorkspace={handleLogin}
+        isConnectingWorkspace={isLoggingIn}
+        onRequireReauth={handleRequireReauth}
+        onSignOut={handleSignOut}
+        language={language}
+        onLanguageChange={setLanguage}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+      />
+    </FirestoreErrorBoundary>
   );
 }
